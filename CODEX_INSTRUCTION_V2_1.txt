@@ -1,0 +1,12 @@
+﻿A CODEX_TASK_V2_1_BREAKOUT_MOMENTUM.md fájl teljes tartalmát hajtsd végre.
+
+Csak ezt módosítsd:
+C:\PowerSellDev\PowerSell_V2_MultiStrategy
+
+Ne nyúlj:
+C:\PowerSell\PowerSell_V1_8_6
+C:\PowerSellData
+
+Python baseline: 3.13.x.
+A stabil V1 rendszer és annak adatai érintetlenek maradjanak.
+A végén futtasd a fájlban előírt teljes tesztet és smoke checket.

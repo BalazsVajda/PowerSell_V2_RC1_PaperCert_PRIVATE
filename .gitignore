@@ -1,0 +1,69 @@
+﻿# =========================
+# PowerSell Git Ignore
+# =========================
+
+# Secrets / credentials
+.env
+*.env
+.env.*
+*secret*
+*SECRET*
+*api_key*
+*API_KEY*
+*private_key*
+*PRIVATE_KEY*
+credentials*
+credential*
+*.pem
+*.key
+
+# Python / environment
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Runtime / logs / state
+.tmp/
+tmp/
+logs/
+journals/
+state/
+reports/
+runtime/
+paper/
+data/
+replay_outputs*/
+*.log
+*.csv
+*.tmp
+
+# Backups / old patched files
+*.bak*
+*.backup*
+*_backup*
+*_BACKUP*
+
+# Local editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Do not commit external live data folders
+PowerSellDataV2_LIVE_PUBLIC/
+C:/PowerSellDataV2_LIVE_PUBLIC/
+
+# Extra first-commit exclusions
+archive/
+.powersell_v2_1_codex_context.json
+
+# Temporary: avoid PEM-looking test fixture in first GitHub commit
+tests/test_credential_store_dpapi.py
+
+# Personal / binary docs excluded from first GitHub code backup
+*.pdf
+*.docx
