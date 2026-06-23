@@ -29,6 +29,10 @@ SHADOW_FIELDS = [
     "notes",
 ]
 
+HARD_BLOCKED_SHADOW_REASONS = {
+    "SPOT_SHORT_TILOS",
+}
+
 
 class ShadowTradeLogger:
     """Diagnostics-only shadow trade CSV logger.
@@ -81,7 +85,13 @@ class ShadowTradeLogger:
         rows: list[dict[str, Any]] = []
         seen: set[tuple[str, str, str]] = set()
 
-        candidates = [(idx, self._row_from_reject(item)) for idx, item in enumerate(rejected)]
+        candidates: list[tuple[int, dict[str, Any]]] = []
+        for idx, rejected_item in enumerate(rejected):
+            row = self._row_from_reject(rejected_item)
+            if not self._is_shadowable(row):
+                continue
+            candidates.append((idx, row))
+
         for _idx, item in sorted(candidates, key=self._sort_key):
             key = (str(item.get("symbol", "")), str(item.get("market", "")), str(item.get("side", "")))
             if key in seen:
@@ -104,6 +114,19 @@ class ShadowTradeLogger:
                 break
 
         return rows
+
+    @staticmethod
+    def _is_shadowable(row: dict[str, Any]) -> bool:
+        market = str(row.get("market", "")).strip().upper()
+        side = str(row.get("side", "")).strip().upper()
+        reject_reason = str(row.get("reject_reason", "")).strip().upper()
+
+        # Shadow rows model executable hypotheses. A SPOT SHORT can never be
+        # executed by this system, so logging it as SHADOW_OPEN pollutes the
+        # shadow performance sample and downstream supervisor inputs.
+        if market == "SPOT" and side == "SHORT":
+            return False
+        return reject_reason not in HARD_BLOCKED_SHADOW_REASONS
 
     @staticmethod
     def _sort_key(candidate: tuple[int, dict[str, Any]]) -> tuple[float, int]:
