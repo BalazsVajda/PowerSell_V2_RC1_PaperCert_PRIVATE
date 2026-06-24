@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ import pandas as pd
 
 from fee_slippage import estimate_rr_after_fee_slippage
 from models import PaperOrder, PaperPosition, PositionSize, TradeSetup
+from portfolio_symbol_governor import PortfolioSymbolGovernor
 from paper_state_store import PaperStateSourceMismatch, PaperStateStore, PaperStateWriteFailed, default_paper_state
 from time_utils import iso_utc, today_budapest, ts_budapest
 from trade_logger import TradeLogger
@@ -148,6 +150,26 @@ class PaperBroker:
             return False, "STRATEGY_DISABLED_ORDER_BLOCKED", None
         if self.enablement_snapshot_id and not setup.strategy_enabled_at_creation:
             return False, "STRATEGY_DISABLED_ORDER_BLOCKED", None
+        if os.getenv("POWERSELL_PORTFOLIO_SYMBOL_GOVERNOR", "").strip().lower() in {"1", "true", "yes", "on"}:
+            allowed, governor_reason, governor_meta = PortfolioSymbolGovernor().check_order(
+                self.state,
+                setup,
+            )
+            if not allowed:
+                if self.logger:
+                    self.logger.log_paper_event(
+                        "PORTFOLIO_SYMBOL_GOVERNOR_BLOCK",
+                        {
+                            "event_type": "PORTFOLIO_SYMBOL_GOVERNOR_BLOCK",
+                            "symbol": setup.symbol,
+                            "market": setup.market,
+                            "direction": setup.direction,
+                            "strategy": setup.strategy,
+                            "reason": governor_reason,
+                            "metadata": governor_meta,
+                        },
+                    )
+                return False, governor_reason, None
         if setup.market == "SPOT" and setup.direction == "SHORT":
             return False, "SPOT_SHORT_TILOS", None
         ok, reason = self.can_open_new()
@@ -222,6 +244,7 @@ class PaperBroker:
             quick_scalp_open_count_before=quick_scalp_meta["quick_scalp_open_count_before"],
             quick_scalp_pending_count_before=quick_scalp_meta["quick_scalp_pending_count_before"],
             max_quick_scalp_positions=quick_scalp_meta["max_quick_scalp_positions"],
+            max_breakout_positions=breakout_meta["max_breakout_positions"],
             max_notional_usdc=quick_scalp_meta["max_notional_usdc"],
             notional_cap_applied=quick_scalp_meta["notional_cap_applied"],
             max_loss_after_fee_slippage=quick_scalp_meta["max_loss_after_fee_slippage"],
@@ -235,7 +258,10 @@ class PaperBroker:
             order.notional_cap_applied = breakout_meta["notional_cap_applied"]
             order.max_loss_after_fee_slippage = breakout_meta["max_loss_after_fee_slippage"]
             order.equity_at_entry = breakout_meta["equity_at_entry"]
-            order.max_quick_scalp_positions = breakout_meta["max_breakout_positions"]
+            order.max_breakout_positions = breakout_meta["max_breakout_positions"]
+            order.calculated_notional_before_cap = breakout_meta["calculated_notional_before_cap"]
+            order.final_notional_usdc = round(float(size.notional), 6)
+            order.qty_after_cap = round(float(size.qty), 8)
         previous_state = self.state
         next_state = deepcopy(previous_state)
         payload = order.to_dict()
@@ -431,6 +457,7 @@ class PaperBroker:
             quick_scalp_open_count_before=int(order.get("quick_scalp_open_count_before", 0)),
             quick_scalp_pending_count_before=int(order.get("quick_scalp_pending_count_before", 0)),
             max_quick_scalp_positions=int(order.get("max_quick_scalp_positions", 0)),
+            max_breakout_positions=int(order.get("max_breakout_positions", 0)),
             max_notional_usdc=float(order.get("max_notional_usdc", 0.0)),
             notional_cap_applied=bool(order.get("notional_cap_applied", False)),
             max_loss_after_fee_slippage=float(order.get("max_loss_after_fee_slippage", 0.0)),
@@ -639,6 +666,7 @@ class PaperBroker:
             "notional_cap_applied": bool(is_breakout and max_notional > 0 and size.notional > max_notional),
             "max_loss_after_fee_slippage": 0.0,
             "equity_at_entry": round(self.total_equity_usdc + float(self.state.get("realized_pnl_usdc", 0.0)), 6) if is_breakout else 0.0,
+            "calculated_notional_before_cap": round(float(size.notional), 6) if is_breakout else 0.0,
         }
 
     @staticmethod

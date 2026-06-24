@@ -107,6 +107,7 @@ class PaperOrder:
     quick_scalp_open_count_before: int = 0
     quick_scalp_pending_count_before: int = 0
     max_quick_scalp_positions: int = 0
+    max_breakout_positions: int = 0
     max_notional_usdc: float = 0.0
     notional_cap_applied: bool = False
     max_loss_after_fee_slippage: float = 0.0
@@ -149,6 +150,7 @@ class PaperPosition:
     quick_scalp_open_count_before: int = 0
     quick_scalp_pending_count_before: int = 0
     max_quick_scalp_positions: int = 0
+    max_breakout_positions: int = 0
     max_notional_usdc: float = 0.0
     notional_cap_applied: bool = False
     max_loss_after_fee_slippage: float = 0.0
