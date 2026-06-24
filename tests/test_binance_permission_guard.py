@@ -49,7 +49,7 @@ def test_trade_endpoint_not_available_in_readonly_client():
 def test_missing_credentials_fail_closed(monkeypatch):
     monkeypatch.delenv("BINANCE_READ_API_KEY", raising=False)
     monkeypatch.delenv("BINANCE_READ_SECRET", raising=False)
-    monkeypatch.setattr("credential_store_windows._read_dpapi_credential", lambda: None)
+    monkeypatch.setattr("credential_store_windows._read_dpapi_credential", lambda *_args, **_kwargs: None)
     monkeypatch.setattr("credential_store_windows._read_windows_credential", lambda _target: None)
 
     check = check_readonly_permissions(None)
@@ -67,7 +67,7 @@ def test_report_cli_does_not_start_loop_without_credentials(tmp_path):
 import sys
 import credential_store_windows as store
 
-store._read_dpapi_credential = lambda: None
+store._read_dpapi_credential = lambda *_args, **_kwargs: None
 store._read_windows_credential = lambda _target: None
 
 import main
