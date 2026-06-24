@@ -70,10 +70,9 @@ def test_aggressive_profile_allows_mixed_fast_pullback_range_regime():
 
 
 def test_active_aggressive_profile_maps_rejected_spot_short_to_futures_market():
-    profile.activate_aggressive_paper_profile()
     df5, df1, df15 = mismatched_spot_short_frames()
 
-    decision = quick_scalp.evaluate_quick_scalp(
+    decision = profile.aggressive_evaluate_quick_scalp(
         "BTCUSDC",
         "SPOT",
         df5,

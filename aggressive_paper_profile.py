@@ -6,10 +6,11 @@ import pandas as pd
 
 import paper_broker as paper_broker_module
 import quick_scalp_strategy as quick_scalp
+from aggressive_symbol_governor import AggressiveSymbolGovernor
 from market_regime_detector import CHOPPY, FAST_PULLBACK, RANGE, RANGE_LOW_VOLATILITY, STRONG_TREND
 from models import PositionSize, TradeSetup
 
-PROFILE_NAME = "AGGRESSIVE_PAPER_V1"
+PROFILE_NAME = "AGGRESSIVE_PAPER_V1_SYMBOL_COOLDOWN"
 RISK_MULTIPLIER = 1.30
 AGGRESSIVE_GLOBAL_RISK_PCT = 1.30
 AGGRESSIVE_QUICK_SCALP_RISK_PCT = round(quick_scalp.QUICK_SCALP_RISK_PCT * RISK_MULTIPLIER, 6)
@@ -210,16 +211,70 @@ def aggressive_evaluate_quick_scalp(
 
     gate = aggressive_trend_only_gate(symbol, market, market_regime, df15i, df5i, df1i)
     target_market = str(gate.get("target_market", market)).upper()
+    governor = AggressiveSymbolGovernor()
+    governor_ok, governor_reason, governor_meta = governor.pre_scan(symbol)
+    gate["symbol_governor"] = governor_meta
+    if not governor_ok:
+        gate["gate_result"] = "FAIL"
+        gate["reject_reason"] = governor_reason
+        gate["final_action"] = "REJECT"
+        return quick_scalp._reject(
+            symbol,
+            target_market,
+            gate["side"],
+            governor_reason,
+            warnings=warnings,
+            gate=gate,
+        )
     if gate["reject_reason"]:
-        return quick_scalp._reject(symbol, target_market, gate["side"], gate["reject_reason"], warnings=warnings, gate=gate)
+        return quick_scalp._reject(
+            symbol,
+            target_market,
+            gate["side"],
+            gate["reject_reason"],
+            warnings=warnings,
+            gate=gate,
+        )
 
     row5 = df5i.iloc[-1]
     row1 = df1i.iloc[-1]
     if gate["side"] == "LONG" and row5["ema_9"] > row5["ema_21"]:
-        return _aggressive_long_candidate(symbol, target_market, df1i, row1, warnings, gate)
-    if gate["side"] == "SHORT" and row5["ema_9"] < row5["ema_21"]:
-        return _aggressive_short_candidate(symbol, target_market, df1i, row1, warnings, gate)
-    return quick_scalp._reject(symbol, target_market, gate["side"], "QUICK_SCALP_TIMEFRAME_MISMATCH", warnings=warnings, gate=gate)
+        decision = _aggressive_long_candidate(
+            symbol, target_market, df1i, row1, warnings, gate
+        )
+    elif gate["side"] == "SHORT" and row5["ema_9"] < row5["ema_21"]:
+        decision = _aggressive_short_candidate(
+            symbol, target_market, df1i, row1, warnings, gate
+        )
+    else:
+        decision = quick_scalp._reject(
+            symbol,
+            target_market,
+            gate["side"],
+            "QUICK_SCALP_TIMEFRAME_MISMATCH",
+            warnings=warnings,
+            gate=gate,
+        )
+
+    if decision.setup is None:
+        return decision
+
+    order_ok, order_reason, order_meta = governor.check_setup(decision.setup)
+    decision.gate["symbol_governor"] = order_meta
+    if order_ok:
+        return decision
+
+    decision.gate["gate_result"] = "FAIL"
+    decision.gate["reject_reason"] = order_reason
+    decision.gate["final_action"] = "REJECT"
+    return quick_scalp._reject(
+        symbol,
+        decision.setup.market,
+        decision.setup.direction,
+        order_reason,
+        warnings=warnings,
+        gate=decision.gate,
+    )
 
 
 def profile_snapshot() -> dict[str, Any]:
@@ -228,6 +283,11 @@ def profile_snapshot() -> dict[str, Any]:
         "global_risk_pct": AGGRESSIVE_GLOBAL_RISK_PCT,
         "quick_scalp_risk_pct": AGGRESSIVE_QUICK_SCALP_RISK_PCT,
         "spot_short_target_market": "FUTURES",
+        "max_quick_scalp_trades_per_symbol_per_day": 2,
+        "loss_cooldown_after_consecutive_losses": 2,
+        "loss_cooldown_minutes": 120,
+        "too_extended_streak_limit": 3,
+        "too_extended_cooldown_minutes": 30,
         "live_execution": False,
         "daily_stop_preserved": True,
         "minimum_rr_preserved": True,
@@ -239,7 +299,7 @@ def activate_aggressive_paper_profile() -> dict[str, Any]:
     if _PATCHED:
         return profile_snapshot()
 
-    quick_scalp.STRATEGY_VERSION = "2.1.0-aggressive-paper-v1"
+    quick_scalp.STRATEGY_VERSION = "2.2.0-aggressive-symbol-cooldown-v1"
     quick_scalp.QUICK_SCALP_RISK_PCT = AGGRESSIVE_QUICK_SCALP_RISK_PCT
     quick_scalp.evaluate_quick_scalp = aggressive_evaluate_quick_scalp
     quick_scalp.quick_scalp_position_size = _aggressive_position_size
