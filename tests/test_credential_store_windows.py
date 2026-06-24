@@ -8,7 +8,7 @@ from credential_store_windows import credential_audit, key_fingerprint, load_bin
 def test_env_credentials_fallback(monkeypatch):
     monkeypatch.setenv("BINANCE_READ_API_KEY", "READKEY1234")
     monkeypatch.setenv("BINANCE_READ_SECRET", "SECRET5678")
-    monkeypatch.setattr("credential_store_windows._read_dpapi_credential", lambda: None)
+    monkeypatch.setattr("credential_store_windows._read_dpapi_credential", lambda *_args, **_kwargs: None)
     monkeypatch.setattr("credential_store_windows._read_windows_credential", lambda _target: None)
 
     creds = load_binance_read_credentials()
@@ -42,7 +42,7 @@ def test_audit_contains_only_fingerprint(monkeypatch):
 def test_missing_credentials_is_safe(monkeypatch):
     monkeypatch.delenv("BINANCE_READ_API_KEY", raising=False)
     monkeypatch.delenv("BINANCE_READ_SECRET", raising=False)
-    monkeypatch.setattr("credential_store_windows._read_dpapi_credential", lambda: None)
+    monkeypatch.setattr("credential_store_windows._read_dpapi_credential", lambda *_args, **_kwargs: None)
     monkeypatch.setattr("credential_store_windows._read_windows_credential", lambda _target: None)
 
     assert load_binance_read_credentials() is None
