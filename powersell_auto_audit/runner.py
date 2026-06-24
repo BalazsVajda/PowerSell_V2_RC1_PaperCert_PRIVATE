@@ -190,7 +190,11 @@ class AutoAuditSupervisor:
         )
         request = build_approval_request(batch_id=batch_id, project_root=self.project_root, batch_dir=target)
         (target / "decision.json").unlink(missing_ok=True)
-        self.set_state(status="AWAITING_APPROVAL" if tests["passed"] else "TEST_FAILED", batch_id=batch_id, tests_passed=tests["passed"])
+        self.set_state(
+            status="AWAITING_APPROVAL" if tests["passed"] else "TEST_FAILED",
+            batch_id=batch_id,
+            tests_passed=tests["passed"],
+        )
         return request
 
     def wait_for_decision(self, *, batch_id: str, poll_seconds: int) -> tuple[str, bool]:
@@ -225,11 +229,57 @@ class AutoAuditSupervisor:
         wait_for_approval: bool,
         approval_poll_seconds: int,
     ) -> int:
+        blocked_states = {
+            "TEST_FAILED",
+            "RETEST_REQUIRED",
+            "REJECTED",
+            "INTERRUPTED_REVIEW_REQUIRED",
+            "UNKNOWN_STATE_BLOCKED",
+        }
         with SupervisorLock(self.lock_path):
             while True:
                 existing = self.state()
-                if existing.get("status") in {"AWAITING_APPROVAL", "TEST_FAILED", "RETEST_REQUIRED"} and existing.get("batch_id"):
-                    batch_id = str(existing["batch_id"])
+                status = str(existing.get("status", "")).strip().upper()
+                existing_batch_id = str(existing.get("batch_id", "")).strip()
+
+                if status == "RUNNING":
+                    self.set_state(
+                        status="INTERRUPTED_REVIEW_REQUIRED",
+                        batch_id=existing_batch_id,
+                        blocked_reason="PREVIOUS_BATCH_DID_NOT_COMPLETE",
+                    )
+                    print(
+                        "SUPERVISOR_BLOCKED status=INTERRUPTED_REVIEW_REQUIRED "
+                        f"batch_id={existing_batch_id or '-'}"
+                    )
+                    return 0
+
+                if status == "AWAITING_APPROVAL":
+                    if not existing_batch_id:
+                        self.set_state(
+                            status="UNKNOWN_STATE_BLOCKED",
+                            batch_id="",
+                            previous_status=status,
+                            blocked_reason="MISSING_BATCH_ID",
+                        )
+                        print("SUPERVISOR_BLOCKED status=UNKNOWN_STATE_BLOCKED batch_id=-")
+                        return 0
+                    batch_id = existing_batch_id
+                elif status in blocked_states:
+                    print(f"SUPERVISOR_BLOCKED status={status} batch_id={existing_batch_id or '-'}")
+                    return 0
+                elif status not in {"", "APPROVED"}:
+                    self.set_state(
+                        status="UNKNOWN_STATE_BLOCKED",
+                        batch_id=existing_batch_id,
+                        previous_status=status,
+                        blocked_reason="UNRECOGNIZED_CONTROLLER_STATE",
+                    )
+                    print(
+                        "SUPERVISOR_BLOCKED status=UNKNOWN_STATE_BLOCKED "
+                        f"batch_id={existing_batch_id or '-'}"
+                    )
+                    return 0
                 else:
                     batch_id, request = self.execute_batch(
                         cycles=cycles,
@@ -245,11 +295,20 @@ class AutoAuditSupervisor:
                         f"BATCH_AUDITED batch_id={batch_id} critical={request['critical_count']} "
                         f"warnings={request['warning_count']} tests_passed={str(request['tests_passed']).lower()}"
                     )
+
                 if not wait_for_approval:
                     return 0
-                pending = self.state().get("status", "AWAITING_APPROVAL")
-                print(f"{pending} batch_id={batch_id}")
-                decision, code_changed = self.wait_for_decision(batch_id=batch_id, poll_seconds=approval_poll_seconds)
+
+                pending = str(self.state().get("status", "AWAITING_APPROVAL")).strip().upper()
+                if pending != "AWAITING_APPROVAL":
+                    print(f"SUPERVISOR_BLOCKED status={pending} batch_id={batch_id}")
+                    return 0
+
+                print(f"AWAITING_APPROVAL batch_id={batch_id}")
+                decision, code_changed = self.wait_for_decision(
+                    batch_id=batch_id,
+                    poll_seconds=approval_poll_seconds,
+                )
                 if decision == "REJECTED":
                     return 0
                 if decision == "RETEST_REQUIRED":

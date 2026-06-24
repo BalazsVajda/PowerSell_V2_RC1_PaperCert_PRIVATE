@@ -26,11 +26,13 @@ def run_test_gate(
     timeout_seconds: int,
 ) -> dict[str, Any]:
     root = Path(project_root).resolve()
-    batch_dir = Path(data_dir) / "reports" / "auto_audit" / batch_id
+    live_data_dir = Path(data_dir).resolve()
+    batch_dir = live_data_dir / "reports" / "auto_audit" / batch_id
     test_logs = batch_dir / "tests"
     test_logs.mkdir(parents=True, exist_ok=True)
-    env = safe_process_env()
-    env["POWERSELL_DATA_DIR"] = str(Path(data_dir).resolve())
+
+    live_env = safe_process_env()
+    live_env["POWERSELL_DATA_DIR"] = str(live_data_dir)
 
     results: list[CommandResult] = []
     results.append(
@@ -38,27 +40,40 @@ def run_test_gate(
             name="validate-paper-state",
             command=[python_executable, "main.py", "--validate-paper-state"],
             cwd=root,
-            env=env,
+            env=live_env,
             stdout_path=test_logs / "validate-paper-state.stdout.log",
             stderr_path=test_logs / "validate-paper-state.stderr.log",
             timeout_seconds=timeout_seconds,
         )
     )
-    results.append(
-        run_command(
-            name="pytest",
-            command=[python_executable, "-m", "pytest", "-q"],
-            cwd=root,
-            env=env,
-            stdout_path=test_logs / "pytest.stdout.log",
-            stderr_path=test_logs / "pytest.stderr.log",
-            timeout_seconds=timeout_seconds,
+
+    with tempfile.TemporaryDirectory(prefix="powersell-test-gate-") as temporary:
+        temporary_root = Path(temporary)
+
+        pytest_data = temporary_root / "pytest-data"
+        pytest_env = safe_process_env(live_env)
+        pytest_env.update(
+            POWERSELL_DATA_DIR=str(pytest_data),
+            OFFLINE_MODE="true",
         )
-    )
-    with tempfile.TemporaryDirectory(prefix="powersell-smoke-") as temporary:
-        smoke_data = Path(temporary) / "data"
-        smoke_env = safe_process_env(env)
-        smoke_env.update(POWERSELL_DATA_DIR=str(smoke_data), OFFLINE_MODE="true")
+        results.append(
+            run_command(
+                name="pytest",
+                command=[python_executable, "-m", "pytest", "-q"],
+                cwd=root,
+                env=pytest_env,
+                stdout_path=test_logs / "pytest.stdout.log",
+                stderr_path=test_logs / "pytest.stderr.log",
+                timeout_seconds=timeout_seconds,
+            )
+        )
+
+        smoke_data = temporary_root / "smoke-data"
+        smoke_env = safe_process_env(live_env)
+        smoke_env.update(
+            POWERSELL_DATA_DIR=str(smoke_data),
+            OFFLINE_MODE="true",
+        )
         results.append(
             run_command(
                 name="offline-smoke",
