@@ -12,6 +12,9 @@ jobs:
   pytest:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      pytest_exit: ${{ steps.pytest.outputs.exit_code }}
+      pytest_tail: ${{ steps.pytest.outputs.tail }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -29,12 +32,36 @@ jobs:
           python -m pip install "pytest>=8.0.0"
 
       - name: Compile auto-audit modules
-        run: python -m py_compile batch_audit.py vps_auto_audit.py
+        run: python -m py_compile batch_audit.py vps_auto_audit.py powersell_auto_audit/*.py
 
       - name: Run full test suite
+        id: pytest
         env:
           POWERSELL_DATA_DIR: ${{ runner.temp }}/powersell-ci-data
           DRY_RUN: "true"
           ENABLE_EXECUTION: "false"
           OFFLINE_MODE: "true"
-        run: python -m pytest -q
+        shell: bash
+        run: |
+          set +e
+          python -m pytest -q > pytest-output.txt 2>&1
+          code=$?
+          tail -n 120 pytest-output.txt > pytest-tail.txt
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "tail=$(base64 -w0 pytest-tail.txt)" >> "$GITHUB_OUTPUT"
+          exit 0
+
+  report:
+    needs: pytest
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Print pytest result
+        env:
+          PYTEST_EXIT: ${{ needs.pytest.outputs.pytest_exit }}
+          PYTEST_TAIL: ${{ needs.pytest.outputs.pytest_tail }}
+        shell: bash
+        run: |
+          echo "$PYTEST_TAIL" | base64 --decode
+          test "$PYTEST_EXIT" -eq 0
