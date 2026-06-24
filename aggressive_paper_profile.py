@@ -22,6 +22,7 @@ AGGRESSIVE_MAX_DISTANCE_FROM_EMA21_ATR = 0.55
 AGGRESSIVE_SOFT_RETEST_DISTANCE_ATR = 0.30
 AGGRESSIVE_MAX_TOO_FAR_PCT = 0.010
 
+_ORIGINAL_EVALUATE = quick_scalp.evaluate_quick_scalp
 _ORIGINAL_POSITION_SIZE = quick_scalp.quick_scalp_position_size
 _PATCHED = False
 
@@ -184,6 +185,43 @@ def aggressive_trend_only_gate(
     return gate
 
 
+def aggressive_evaluate_quick_scalp(
+    symbol: str,
+    market: str,
+    df5: pd.DataFrame,
+    df1: pd.DataFrame,
+    df3: pd.DataFrame | None = None,
+    *,
+    df15: pd.DataFrame | None = None,
+    market_regime: str = FAST_PULLBACK,
+):
+    warnings: list[str] = []
+    try:
+        df5i = quick_scalp._quick_indicators(df5)
+        df1i = quick_scalp._quick_indicators(df1)
+        df15i = quick_scalp._quick_indicators(df15 if df15 is not None and not df15.empty else df5)
+        df3i = quick_scalp._quick_indicators(df3) if df3 is not None and not df3.empty else None
+    except Exception as exc:  # noqa: BLE001
+        return quick_scalp._reject(symbol, market, "LONG", f"QUICK_SCALP_DATA_ERROR: {exc}", warnings=warnings)
+    if df5i.empty or df1i.empty or df15i.empty:
+        return quick_scalp._reject(symbol, market, "LONG", "QUICK_SCALP_DATA_ERROR: insufficient_indicator_history", warnings=warnings)
+    if df3i is None:
+        warnings.append("QUICK_SCALP_3M_DATA_MISSING")
+
+    gate = aggressive_trend_only_gate(symbol, market, market_regime, df15i, df5i, df1i)
+    target_market = str(gate.get("target_market", market)).upper()
+    if gate["reject_reason"]:
+        return quick_scalp._reject(symbol, target_market, gate["side"], gate["reject_reason"], warnings=warnings, gate=gate)
+
+    row5 = df5i.iloc[-1]
+    row1 = df1i.iloc[-1]
+    if gate["side"] == "LONG" and row5["ema_9"] > row5["ema_21"]:
+        return _aggressive_long_candidate(symbol, target_market, df1i, row1, warnings, gate)
+    if gate["side"] == "SHORT" and row5["ema_9"] < row5["ema_21"]:
+        return _aggressive_short_candidate(symbol, target_market, df1i, row1, warnings, gate)
+    return quick_scalp._reject(symbol, target_market, gate["side"], "QUICK_SCALP_TIMEFRAME_MISMATCH", warnings=warnings, gate=gate)
+
+
 def profile_snapshot() -> dict[str, Any]:
     return {
         "profile": PROFILE_NAME,
@@ -203,6 +241,7 @@ def activate_aggressive_paper_profile() -> dict[str, Any]:
 
     quick_scalp.STRATEGY_VERSION = "2.1.0-aggressive-paper-v1"
     quick_scalp.QUICK_SCALP_RISK_PCT = AGGRESSIVE_QUICK_SCALP_RISK_PCT
+    quick_scalp.evaluate_quick_scalp = aggressive_evaluate_quick_scalp
     quick_scalp.quick_scalp_position_size = _aggressive_position_size
     quick_scalp._trend_only_gate = aggressive_trend_only_gate
     quick_scalp._long_candidate = _aggressive_long_candidate
