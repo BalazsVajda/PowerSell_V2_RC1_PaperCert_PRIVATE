@@ -4,7 +4,7 @@ import pandas as pd
 
 import aggressive_paper_profile as profile
 import quick_scalp_strategy as quick_scalp
-from market_regime_detector import FAST_PULLBACK, RANGE
+from market_regime_detector import FAST_PULLBACK, RANGE, STRONG_TREND
 
 
 def frame(closes):
@@ -26,6 +26,13 @@ def short_frames():
     base = closes1[-10]
     closes1[-6:] = [base - 0.06, base - 0.02, base + 0.01, base + 0.03, base + 0.01, base - 0.04]
     return frame(closes5), frame(closes1), frame(closes15)
+
+
+def mismatched_spot_short_frames():
+    up5 = frame([100 + i * 0.03 for i in range(180)])
+    down15 = frame([112 - i * 0.04 for i in range(180)])
+    down1 = frame([108 - i * 0.004 for i in range(180)])
+    return up5, down1, down15
 
 
 def test_aggressive_profile_increases_quick_scalp_risk_by_30_percent():
@@ -60,3 +67,26 @@ def test_aggressive_profile_allows_mixed_fast_pullback_range_regime():
     )
     assert gate.get("aggressive_regime_conflict_allowed") is True
     assert gate["reject_reason"] == ""
+
+
+def test_active_aggressive_profile_maps_rejected_spot_short_to_futures_market():
+    profile.activate_aggressive_paper_profile()
+    df5, df1, df15 = mismatched_spot_short_frames()
+
+    decision = quick_scalp.evaluate_quick_scalp(
+        "BTCUSDC",
+        "SPOT",
+        df5,
+        df1,
+        df5,
+        df15=df15,
+        market_regime=STRONG_TREND,
+    )
+
+    assert decision.setup is None
+    assert decision.reject is not None
+    assert decision.reject.direction == "SHORT"
+    assert decision.reject.market == "FUTURES"
+    assert decision.gate["source_market"] == "SPOT"
+    assert decision.gate["target_market"] == "FUTURES"
+    assert decision.gate["spot_short_converted_to_futures_paper"] is True
