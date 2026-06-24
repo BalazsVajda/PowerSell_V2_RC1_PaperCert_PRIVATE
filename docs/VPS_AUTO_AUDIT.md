@@ -49,9 +49,20 @@ Minden batch után, illetve minden patch után ez a három ellenőrzés fut:
 2. `python -m pytest -q`
 3. izolált, offline, egyciklusos smoke test külön adatkönyvtárban
 
+A `validate-paper-state` a valódi paper adatkönyvtárat ellenőrzi. A teljes `pytest` és az offline smoke test egymástól is elkülönített, ideiglenes adatkönyvtárban fut, ezért nem írhatják felül a VPS valódi paper state-jét vagy naplóit.
+
 A jóváhagyás a tesztelt forráskód SHA-256 fingerprintjéhez kötött. Ha a kód a teszt után megváltozik, a jóváhagyás elutasításra kerül, és újra kell futtatni a `test` parancsot.
 
 Ha jóváhagyás előtt kódváltozás történt, a supervisor a jóváhagyás után 75-ös kóddal kilép. A systemd újraindítja, így az új Python-kód töltődik be a következő batch előtt.
+
+## Fail-closed újraindítási szabály
+
+A supervisor nem feltételezi automatikusan, hogy egy korábbi futás biztonságosan befejeződött.
+
+- Ha induláskor `RUNNING` állapotot talál, azt `INTERRUPTED_REVIEW_REQUIRED` állapotra váltja, és nem indít új batch-et.
+- `TEST_FAILED`, `RETEST_REQUIRED`, `REJECTED`, `INTERRUPTED_REVIEW_REQUIRED` vagy ismeretlen állapot esetén a szolgáltatás biztonságosan megáll.
+- Elutasított vagy sikertelen batch után nincs automatikus továbblépés. A folytatáshoz kézi vizsgálat, szükség esetén javítás, majd `test` és új jóváhagyás kell.
+- A controller state kézi törlése vagy nullázása nem elfogadott helyreállítási módszer.
 
 ## Első VPS telepítés
 
@@ -142,6 +153,8 @@ sudo -u powersell /opt/powersell/.venv/bin/python /opt/powersell/vps_auto_audit.
 - `DRY_RUN=true` kötelező.
 - `ENABLE_EXECUTION=false` kötelező.
 - Paper state automatikus resetje nincs.
+- A teljes pytest nem használhatja a valódi paper adatkönyvtárat.
+- Félbeszakadt, sikertelen, újratesztelést igénylő vagy elutasított állapotból nincs automatikus új batch.
 - Automatikus kódmódosítás nincs.
 - Automatikus paraméter-optimalizálás nincs.
 - Kódváltozás után új teszt kötelező.
