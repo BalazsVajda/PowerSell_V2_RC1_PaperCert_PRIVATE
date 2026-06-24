@@ -46,7 +46,7 @@ jobs:
           set +e
           python -m pytest -q > pytest-output.txt 2>&1
           code=$?
-          tail -n 120 pytest-output.txt > pytest-tail.txt
+          tail -n 18 pytest-output.txt > pytest-tail.txt
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           echo "tail=$(base64 -w0 pytest-tail.txt)" >> "$GITHUB_OUTPUT"
           exit 0
