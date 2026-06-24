@@ -2,4 +2,5 @@ pandas>=2.0.0
 numpy>=1.24.0
 requests>=2.31.0
 python-dotenv>=1.0.0
+# Required for encrypted portable credential storage on Linux/VPS.
 cryptography>=42.0.0
