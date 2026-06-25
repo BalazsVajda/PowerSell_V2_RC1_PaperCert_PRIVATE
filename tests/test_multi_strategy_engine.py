@@ -20,6 +20,38 @@ from strategy_registry import build_default_registry
 from strategy_router import route_strategies
 
 
+ISOLATED_SUBPROCESS_ENV_KEYS = (
+    "POWERSELL_DATA_DIR",
+    "PAPER_STATE_PATH",
+    "LOG_DIR",
+    "POWERSELL_RUNTIME_DIR",
+)
+
+
+def isolated_subprocess_env(data_root: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    env["POWERSELL_DATA_DIR"] = str(data_root)
+    env["PAPER_STATE_PATH"] = str(data_root / "data" / "paper_state.json")
+    env["LOG_DIR"] = str(data_root / "logs")
+    env["POWERSELL_RUNTIME_DIR"] = str(data_root / "runtime")
+    return env
+
+
+def test_isolated_subprocess_env_overrides_live_runtime_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("POWERSELL_DATA_DIR", "C:/PowerSellDataV2_LIVE_PUBLIC")
+    monkeypatch.setenv("PAPER_STATE_PATH", "C:/PowerSellDataV2_LIVE_PUBLIC/data/paper_state.json")
+    monkeypatch.setenv("LOG_DIR", "C:/PowerSellDataV2_LIVE_PUBLIC/logs")
+    monkeypatch.setenv("POWERSELL_RUNTIME_DIR", "C:/PowerSellDataV2_LIVE_PUBLIC/runtime")
+
+    data_root = tmp_path / "isolated-data"
+    env = isolated_subprocess_env(data_root)
+
+    assert env["POWERSELL_DATA_DIR"] == str(data_root)
+    assert env["PAPER_STATE_PATH"] == str(data_root / "data" / "paper_state.json")
+    assert env["LOG_DIR"] == str(data_root / "logs")
+    assert env["POWERSELL_RUNTIME_DIR"] == str(data_root / "runtime")
+
+
 def candidate(**overrides):
     data = dict(
         strategy_name="pullback_ema25",
@@ -198,11 +230,20 @@ def test_offline_state_is_not_loaded_by_live_public_run(tmp_path):
     assert live.state_write_block_reason == "PAPER_STATE_SOURCE_MISMATCH"
 
 
-def test_subprocess_help_smoke_runs():
-    result = subprocess.run([sys.executable, "main.py", "--help"], capture_output=True, text=True, timeout=20)
+def test_subprocess_help_smoke_runs(tmp_path):
+    data_root = tmp_path / "data-help-smoke"
+    env = isolated_subprocess_env(data_root)
+    result = subprocess.run(
+        [sys.executable, "main.py", "--help"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env=env,
+    )
     assert result.returncode == 0
     assert "--offline" in result.stdout
     assert "PowerSell V2 MULTI-STRATEGY ENGINE" in result.stdout
+    assert not data_root.exists()
 
 
 def test_python_313_baseline_is_accepted():
@@ -223,7 +264,7 @@ def test_python_314_baseline_is_rejected(capsys):
 
 def test_help_ten_times_has_no_runtime_side_effects(tmp_path):
     data_root = tmp_path / "data-help"
-    env = {**os.environ, "POWERSELL_DATA_DIR": str(data_root)}
+    env = isolated_subprocess_env(data_root)
     script = """
 import json
 import subprocess
@@ -244,7 +285,7 @@ print(json.dumps({"runs": 100, "ok": True}))
 
 def test_help_bootstrap_does_not_import_heavy_runtime_modules(tmp_path):
     data_root = tmp_path / "data-help-imports"
-    env = {**os.environ, "POWERSELL_DATA_DIR": str(data_root)}
+    env = isolated_subprocess_env(data_root)
     result = subprocess.run([sys.executable, "main.py", "--diagnose-help-imports"], capture_output=True, text=True, timeout=20, env=env)
     assert result.returncode == 0
     payload = json.loads(result.stdout)
@@ -262,7 +303,7 @@ def test_help_bootstrap_does_not_import_heavy_runtime_modules(tmp_path):
 
 def test_offline_cycle_summary_contains_strategy_router_proof(tmp_path):
     data_root = tmp_path / "data-runtime"
-    env = {**os.environ, "POWERSELL_DATA_DIR": str(data_root)}
+    env = isolated_subprocess_env(data_root)
     result = subprocess.run(
         [sys.executable, "main.py", "--offline", "--loop", "--max-cycles", "1"],
         capture_output=True,
