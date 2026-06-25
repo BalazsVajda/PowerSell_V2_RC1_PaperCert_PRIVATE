@@ -24,6 +24,10 @@ REQUIRED_DECISION_FIELDS = [
     "confidence",
     "risk_level",
     "risk_reasons",
+    "loose_reason",
+    "strict_would_reject",
+    "strict_reject_reason",
+    "loose_rules_applied",
     "hard_rule_result",
     "final_action",
     "execution_status",
@@ -65,6 +69,32 @@ def canonical_decision_record(event_type: str, payload: dict[str, Any] | None = 
         reason = payload.get("reason") or risk_decision.get("reason") or payload.get("notes") or ""
         risk_reasons = [str(reason)] if reason else []
 
+    loose_reason = str(
+        payload.get("loose_reason")
+        or candidate.get("loose_reason")
+        or candidate_metadata.get("loose_reason")
+        or ""
+    )
+    strict_reject_reason = str(
+        payload.get("strict_reject_reason")
+        or candidate.get("strict_reject_reason")
+        or candidate_metadata.get("strict_reject_reason")
+        or ""
+    )
+    strict_would_reject_raw = payload.get("strict_would_reject")
+    if strict_would_reject_raw is None:
+        strict_would_reject_raw = candidate.get("strict_would_reject")
+    if strict_would_reject_raw is None:
+        strict_would_reject_raw = candidate_metadata.get("strict_would_reject")
+    strict_would_reject = _bool_value(strict_would_reject_raw, default=bool(strict_reject_reason))
+
+    loose_rules_raw = payload.get("loose_rules_applied")
+    if loose_rules_raw is None:
+        loose_rules_raw = candidate.get("loose_rules_applied")
+    if loose_rules_raw is None:
+        loose_rules_raw = candidate_metadata.get("loose_rules_applied")
+    loose_rules_applied = _string_list(loose_rules_raw)
+
     final_action = str(payload.get("final_action") or _default_final_action(event_type, payload)).upper()
     hard_rule_result = str(payload.get("hard_rule_result") or ("FAIL" if final_action in {"REJECT", "NO_TRADE"} and risk_reasons else "PASS")).upper()
     if hard_rule_result == "FAIL" and final_action in {"PAPER_PENDING", "PAPER_OPEN"}:
@@ -87,6 +117,10 @@ def canonical_decision_record(event_type: str, payload: dict[str, Any] | None = 
         "confidence": _number(payload.get("confidence", candidate.get("confidence")), 0.0),
         "risk_level": str(payload.get("risk_level") or _risk_level(risk_reasons, hard_rule_result)),
         "risk_reasons": list(risk_reasons),
+        "loose_reason": loose_reason,
+        "strict_would_reject": strict_would_reject,
+        "strict_reject_reason": strict_reject_reason,
+        "loose_rules_applied": loose_rules_applied,
         "hard_rule_result": hard_rule_result,
         "final_action": final_action,
         "execution_status": str(payload.get("execution_status") or _default_execution_status(final_action)).upper(),
@@ -167,6 +201,32 @@ def _risk_level(reasons: list[Any], hard_rule_result: str) -> str:
     if hard_rule_result == "FAIL":
         return "CRITICAL"
     return "LOW" if not reasons else "MEDIUM"
+
+
+def _bool_value(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return bool(default)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    normalized = str(value).strip().lower()
+    if normalized in {"1", "true", "yes", "y", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "n", "off", ""}:
+        return False
+    return bool(default)
+
+
+def _string_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    if isinstance(value, (list, tuple, set)):
+        return [str(item).strip() for item in value if str(item).strip()]
+    text = str(value).strip()
+    return [text] if text else []
 
 
 def _number(value: Any, default: float | int) -> float | int:
