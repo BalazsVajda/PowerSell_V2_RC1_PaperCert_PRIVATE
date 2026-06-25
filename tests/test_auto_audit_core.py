@@ -21,7 +21,7 @@ def test_capture_offsets_records_existing_files(tmp_path: Path) -> None:
     path = tmp_path / "audit" / "2026_run_summary.jsonl"
     path.parent.mkdir()
     path.write_text("{}\n", encoding="utf-8")
-    assert capture_log_offsets(tmp_path)["audit/2026_run_summary.jsonl"] == 3
+    assert capture_log_offsets(tmp_path)["audit/2026_run_summary.jsonl"] == path.stat().st_size
 
 
 def test_batch_command_is_fixed_to_paper_mode(tmp_path: Path) -> None:
