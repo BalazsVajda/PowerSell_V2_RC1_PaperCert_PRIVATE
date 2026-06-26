@@ -1,5 +1,9 @@
 $ErrorActionPreference = "Stop"
 
+if ([string]::IsNullOrWhiteSpace($env:POWERSELL_DATA_DIR)) {
+    $env:POWERSELL_DATA_DIR = "C:\PowerSellDataV2_LIVE_PUBLIC"
+}
+
 $PythonExe = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 
 if (-not (Test-Path -LiteralPath $PythonExe)) {

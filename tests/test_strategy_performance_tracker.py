@@ -1,10 +1,16 @@
 import csv
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
-from strategy_performance_tracker import build_performance_payload, load_events, rebuild_strategy_performance
+from strategy_performance_tracker import (
+    build_performance_payload,
+    load_events,
+    rebuild_strategy_performance,
+    strategy_performance_is_stale,
+)
 
 
 def write_decision(path: Path, **overrides):
@@ -180,3 +186,52 @@ def test_report_cli_does_not_import_runtime_loop():
 
     loaded = json.loads(result.stdout)
     assert loaded["heavy_runtime_modules"]["paper_broker"] is False
+
+def test_runtime_data_directory_environment_is_used(tmp_path, monkeypatch):
+    project_root = tmp_path / "project"
+    runtime_root = tmp_path / "runtime_data"
+    seed_closed_trade(
+        runtime_root,
+        strategy="quick_scalp_pullback",
+        decision_id="DR-LIVE",
+        order_id="PO-LIVE",
+        position_id="PP-LIVE",
+        source="LIVE_BINANCE_PUBLIC",
+    )
+    monkeypatch.setenv("POWERSELL_DATA_DIR", str(runtime_root))
+
+    events = load_events(project_root)
+    payload = build_performance_payload(events)
+
+    metrics = payload["quick_scalp_pullback"]["metrics"]
+    assert metrics["trades_closed"] == 1
+    assert metrics["breakdowns"]["market_data_source"]["LIVE_BINANCE_PUBLIC"]["trades_closed"] == 1
+
+
+def test_strategy_performance_cache_is_stale_when_runtime_log_is_newer(tmp_path, monkeypatch):
+    project_root = tmp_path / "project"
+    runtime_root = tmp_path / "runtime_data"
+    state_path = project_root / "state" / "strategy_performance.json"
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(
+        json.dumps({"generated_at": "old", "strategies": {}, "auto_weighting": False}),
+        encoding="utf-8",
+    )
+    os.utime(state_path, (1, 1))
+
+    seed_closed_trade(
+        runtime_root,
+        strategy="quick_scalp_pullback",
+        decision_id="DR-NEW",
+        order_id="PO-NEW",
+        position_id="PP-NEW",
+        source="LIVE_BINANCE_PUBLIC",
+    )
+    monkeypatch.setenv("POWERSELL_DATA_DIR", str(runtime_root))
+
+    assert strategy_performance_is_stale(project_root) is True
+
+    state = rebuild_strategy_performance(project_root)
+    assert state.strategies["quick_scalp_pullback"]["metrics"]["trades_closed"] == 1
+    assert strategy_performance_is_stale(project_root) is False
+

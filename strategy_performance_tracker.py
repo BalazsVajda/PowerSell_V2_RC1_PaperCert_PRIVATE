@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -81,6 +82,31 @@ def load_strategy_performance(project_root: str | Path) -> StrategyPerformanceSt
         strategies=dict(data.get("strategies", {})),
         auto_weighting=bool(data.get("auto_weighting", False)),
     )
+
+
+def strategy_performance_is_stale(
+    project_root: str | Path,
+    *,
+    source_log_roots: Iterable[str | Path] | None = None,
+) -> bool:
+    root = Path(project_root)
+    state_path = root / "state" / "strategy_performance.json"
+    if not state_path.exists():
+        return True
+
+    latest_source_mtime = 0.0
+    for log_root in _source_roots(root, source_log_roots):
+        for pattern in (
+            ("decision_journal", "*_decisions.jsonl"),
+            ("paper", "*_paper_events.csv"),
+        ):
+            for path in (log_root / pattern[0]).glob(pattern[1]):
+                try:
+                    latest_source_mtime = max(latest_source_mtime, path.stat().st_mtime)
+                except OSError:
+                    continue
+
+    return latest_source_mtime > state_path.stat().st_mtime
 
 
 def load_events(project_root: str | Path, *, source_log_roots: Iterable[str | Path] | None = None) -> EventStore:
@@ -243,11 +269,20 @@ def print_strategy_report(state: StrategyPerformanceState) -> None:
 
 def _source_roots(project_root: Path, source_log_roots: Iterable[str | Path] | None) -> list[Path]:
     roots = [project_root / "logs"]
-    if source_log_roots:
+
+    if source_log_roots is not None:
         roots.extend(Path(item) for item in source_log_roots)
-    default_runtime = Path("C:/PowerSellDataV2/logs")
-    if source_log_roots is None and default_runtime not in roots:
-        roots.append(default_runtime)
+    else:
+        configured_data_dir = str(os.environ.get("POWERSELL_DATA_DIR", "") or "").strip()
+        if configured_data_dir:
+            roots.append(Path(configured_data_dir) / "logs")
+        else:
+            for runtime_root in (
+                Path("C:/PowerSellDataV2_LIVE_PUBLIC"),
+                Path("C:/PowerSellDataV2"),
+            ):
+                roots.append(runtime_root / "logs")
+
     return list(dict.fromkeys(root for root in roots if root.exists()))
 
 

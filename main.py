@@ -197,12 +197,17 @@ def _run_strategy_performance_command(args: argparse.Namespace) -> int | None:
         load_strategy_performance,
         print_strategy_report,
         rebuild_strategy_performance,
+        strategy_performance_is_stale,
     )
 
     project_root = Path(__file__).resolve().parent
     selected = str(getattr(args, "strategy_name", "") or "").strip() or None
-    if args.rebuild_strategy_performance:
+    report_stale = strategy_performance_is_stale(project_root)
+
+    if args.rebuild_strategy_performance or report_stale:
         state = rebuild_strategy_performance(project_root, strategy_name=selected)
+        if report_stale and not args.rebuild_strategy_performance:
+            print("STRATEGY_REPORT_REBUILT: source logs are newer than cached state")
     else:
         state = load_strategy_performance(project_root)
         if selected:
