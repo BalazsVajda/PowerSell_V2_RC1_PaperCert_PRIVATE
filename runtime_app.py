@@ -43,6 +43,10 @@ from runtime_lock import RuntimeLockAlreadyRunning, acquire_runtime_lock
 from sample_data import OfflinePublicClient
 from safe_log_writer import critical_log_write_failed, critical_no_trade_payload
 from shadow_trade_logger import ShadowTradeLogger
+from shadow_outcome_tracker import (
+    ShadowOutcomeStateError,
+    ShadowOutcomeTracker,
+)
 from state_continuity_guard import StateContinuityError, StateContinuityGuard
 from strategy_enablement import QUICK_SCALP as ENABLEMENT_QUICK_SCALP
 from strategy_enablement import strategy_enablement
@@ -889,6 +893,15 @@ def run_once(
     logger = TradeLogger(SETTINGS.log_dir)
     decision_journal = DecisionJournal(SETTINGS.log_dir)
     decision_quality_logger = DecisionQualityLogger(SETTINGS.log_dir)
+    shadow_outcome_tracker = None
+    try:
+        shadow_outcome_tracker = ShadowOutcomeTracker(
+            SETTINGS.log_dir,
+            client,
+        )
+        shadow_outcome_tracker.bootstrap_from_quality_logs()
+    except ShadowOutcomeStateError as exc:
+        print(f"SHADOW_OUTCOME_DISABLED: {exc}")
     logger.log_run_summary(
         {
             "phase": "START",
@@ -1091,6 +1104,12 @@ def run_once(
             execution_status="NOT_EXECUTED",
         )
         quality_record = decision_quality_logger.log("ACCEPTED", accepted_payload)
+        if shadow_outcome_tracker is not None:
+            try:
+                shadow_outcome_tracker.register(quality_record)
+            except ShadowOutcomeStateError as exc:
+                print(f"SHADOW_OUTCOME_DISABLED: {exc}")
+                shadow_outcome_tracker = None
         accepted_payload.update(quality_record)
         if item.candidate is not None:
             item.candidate.metadata.update(quality_record)
@@ -1117,6 +1136,12 @@ def run_once(
             "next_check_condition": payload.get("reason", "Rejected before candidate"),
         }
         quality_record = decision_quality_logger.log("REJECTED", rejected_payload)
+        if shadow_outcome_tracker is not None:
+            try:
+                shadow_outcome_tracker.register(quality_record)
+            except ShadowOutcomeStateError as exc:
+                print(f"SHADOW_OUTCOME_DISABLED: {exc}")
+                shadow_outcome_tracker = None
         rejected_payload.update(quality_record)
 
         if isinstance(rejected_item, RejectedSetup):
@@ -1132,6 +1157,23 @@ def run_once(
         enriched_rejected.append(rejected_item)
 
     result.rejected = enriched_rejected
+
+    if shadow_outcome_tracker is not None:
+        try:
+            shadow_summary = shadow_outcome_tracker.evaluate_all()
+        except ShadowOutcomeStateError as exc:
+            print(f"SHADOW_OUTCOME_DISABLED: {exc}")
+            shadow_summary = None
+        if shadow_summary is not None:
+            print("\nSHADOW OUTCOME REPLAY:")
+            print(f"- registered_new: {shadow_summary['registered_new']}")
+            print(f"- active_before: {shadow_summary['active_before']}")
+            print(f"- updated: {shadow_summary['updated']}")
+            print(f"- resolved_now: {shadow_summary['resolved_now']}")
+            print(f"- active_after: {shadow_summary['active_after']}")
+            print(f"- resolved_total: {shadow_summary['resolved_total']}")
+            print(f"- errors: {shadow_summary['errors']}")
+            print(f"- state_path: {shadow_summary['state_path']}")
 
     per_strategy_stats = strategy_stats(result.accepted, result.rejected)
     strategy_proof = build_strategy_proof(manager, result, paper_placed=0, enablement=enablement)
