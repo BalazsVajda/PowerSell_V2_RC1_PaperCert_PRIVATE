@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from decision_quality import DECISION_QUALITY_FIELDS, NUMERIC_QUALITY_FIELDS
 from safe_log_writer import safe_append_jsonl
 from time_utils import today_budapest, ts_budapest
 
@@ -42,6 +43,7 @@ REQUIRED_DECISION_FIELDS = [
     "next_check_condition",
     "outcome",
     "notes",
+    *DECISION_QUALITY_FIELDS,
 ]
 
 
@@ -61,6 +63,8 @@ def canonical_decision_record(event_type: str, payload: dict[str, Any] | None = 
     payload = dict(payload or {})
     candidate = payload.get("candidate") if isinstance(payload.get("candidate"), dict) else {}
     candidate_metadata = candidate.get("metadata") if isinstance(candidate.get("metadata"), dict) else {}
+    payload_metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    candidate_metadata = {**candidate_metadata, **payload_metadata}
     position_size = payload.get("position_size") if isinstance(payload.get("position_size"), dict) else {}
     order = payload.get("paper_order") if isinstance(payload.get("paper_order"), dict) else {}
     risk_decision = payload.get("risk_decision") if isinstance(payload.get("risk_decision"), dict) else {}
@@ -137,6 +141,36 @@ def canonical_decision_record(event_type: str, payload: dict[str, Any] | None = 
         "notes": str(payload.get("notes") or payload.get("reason") or ""),
         "event_type": event_type,
     }
+
+    for key in DECISION_QUALITY_FIELDS:
+        if key == "unique_setup":
+            raw_value = payload.get(key)
+            if raw_value is None:
+                raw_value = candidate.get(key)
+            if raw_value is None:
+                raw_value = candidate_metadata.get(key)
+            record[key] = _bool_value(raw_value, default=False)
+            continue
+        if key == "indicator_snapshot":
+            raw_value = payload.get(key)
+            if raw_value is None:
+                raw_value = candidate.get(key)
+            if raw_value is None:
+                raw_value = candidate_metadata.get(key)
+            record[key] = raw_value if isinstance(raw_value, dict) else {}
+            continue
+
+        raw_value = payload.get(key)
+        if raw_value is None:
+            raw_value = candidate.get(key)
+        if raw_value is None:
+            raw_value = candidate_metadata.get(key)
+
+        if key in NUMERIC_QUALITY_FIELDS:
+            record[key] = _nullable_number(raw_value)
+        else:
+            record[key] = str(raw_value or "")
+
     for key in (
         "volume_ratio",
         "atr_ratio",
@@ -169,8 +203,22 @@ def canonical_decision_record(event_type: str, payload: dict[str, Any] | None = 
             record[key] = candidate[key]
         elif key in candidate_metadata:
             record[key] = candidate_metadata[key]
+    nullable_fields = {
+        "entry",
+        "sl",
+        "tp1",
+        "tp2",
+        "rr_raw",
+        "rr_after_fee_slippage",
+        *NUMERIC_QUALITY_FIELDS,
+    }
     for field in REQUIRED_DECISION_FIELDS:
-        record.setdefault(field, "" if field not in {"entry", "sl", "tp1", "tp2", "rr_raw", "rr_after_fee_slippage"} else None)
+        if field == "unique_setup":
+            record.setdefault(field, False)
+        elif field == "indicator_snapshot":
+            record.setdefault(field, {})
+        else:
+            record.setdefault(field, None if field in nullable_fields else "")
     for key, value in payload.items():
         if key not in record and key not in {"candidate", "position_size", "paper_order", "risk_decision"}:
             record[key] = value

@@ -5,6 +5,7 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
+from decision_quality import DECISION_QUALITY_FIELDS
 from models import RejectedSetup
 from time_utils import today_budapest, ts_budapest
 
@@ -27,6 +28,9 @@ SHADOW_FIELDS = [
     "status",
     "outcome",
     "notes",
+    *DECISION_QUALITY_FIELDS,
+    "market_regime",
+    "strategy_name",
 ]
 
 HARD_BLOCKED_SHADOW_REASONS = {
@@ -48,7 +52,7 @@ class ShadowTradeLogger:
 
     @property
     def shadow_path(self) -> Path:
-        return self.shadow_dir / f"{today_budapest()}_shadow_trades.csv"
+        return self.shadow_dir / f"{today_budapest()}_shadow_trades_decision_quality_v1.csv"
 
     def log_shadow_trade(
         self,
@@ -149,7 +153,8 @@ class ShadowTradeLogger:
         else:
             data = {"reason": str(rejected)}
 
-        return {
+        metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+        row = {
             "timestamp_hu": "",
             "cycle": "",
             "symbol": data.get("symbol", ""),
@@ -158,16 +163,21 @@ class ShadowTradeLogger:
             "source": "",
             "reject_reason": data.get("reason", data.get("reject_reason", "")),
             "shadow_reason": "",
-            "score": data.get("score", ""),
-            "entry": data.get("entry", data.get("entry_mid", "")),
-            "sl": data.get("sl", ""),
-            "tp1": data.get("tp1", ""),
-            "tp2": data.get("tp2", ""),
-            "rr": data.get("rr", ""),
+            "score": data.get("score", metadata.get("score", "")),
+            "entry": data.get("entry", data.get("entry_mid", metadata.get("hypothetical_entry", ""))),
+            "sl": data.get("sl", metadata.get("hypothetical_sl", "")),
+            "tp1": data.get("tp1", metadata.get("hypothetical_tp1", "")),
+            "tp2": data.get("tp2", metadata.get("hypothetical_tp2", "")),
+            "rr": data.get("rr", metadata.get("hypothetical_rr", "")),
             "status": "",
             "outcome": "",
             "notes": "",
+            "market_regime": data.get("market_regime", metadata.get("market_regime", "")),
+            "strategy_name": data.get("strategy", data.get("strategy_name", "")),
         }
+        for field in DECISION_QUALITY_FIELDS:
+            row[field] = data.get(field, metadata.get(field, ""))
+        return row
 
     @staticmethod
     def _append_csv(path: Path, fields: list[str], row: dict[str, Any]) -> None:

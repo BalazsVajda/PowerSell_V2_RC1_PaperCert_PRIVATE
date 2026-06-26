@@ -42,6 +42,7 @@ class RejectedSetup:
     reason: str
     direction: Optional[str] = None
     strategy: str = "pullback_ema25"
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

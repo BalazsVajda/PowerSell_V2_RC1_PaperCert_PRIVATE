@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from copy import copy
+from dataclasses import replace
 from pathlib import Path
 from typing import Iterable
 from uuid import uuid4
@@ -13,6 +14,7 @@ from ai_supervisor_agent import evaluate_and_log_ai_supervisor, print_ai_supervi
 from binance_public import BinancePublicClient
 from config import SETTINGS
 from decision_journal import DecisionJournal
+from decision_quality import DecisionQualityLogger
 from llm_advisor import LLMAdvisor
 from live_readiness_gate import check_live_readiness, log_live_readiness_report
 from market_data_health import (
@@ -886,6 +888,7 @@ def run_once(
 
     logger = TradeLogger(SETTINGS.log_dir)
     decision_journal = DecisionJournal(SETTINGS.log_dir)
+    decision_quality_logger = DecisionQualityLogger(SETTINGS.log_dir)
     logger.log_run_summary(
         {
             "phase": "START",
@@ -1079,27 +1082,56 @@ def run_once(
             health = health_by_key.get(f"{item.setup.symbol}:{item.setup.market}")
             item.candidate.metadata["source_timestamp"] = health.last_5m_candle_time if health else ""
             item.candidate.metadata["source_freshness_seconds"] = health.data_age_seconds_5m if health and health.data_age_seconds_5m is not None else 0
+
+        accepted_payload = _decision_payload(
+            item,
+            cycle=cycle,
+            market_data_source=market_data_source,
+            final_action="SHADOW",
+            execution_status="NOT_EXECUTED",
+        )
+        quality_record = decision_quality_logger.log("ACCEPTED", accepted_payload)
+        accepted_payload.update(quality_record)
+        if item.candidate is not None:
+            item.candidate.metadata.update(quality_record)
+            accepted_payload["candidate"]["metadata"].update(quality_record)
+
         decision_journal.log(
             "candidate_risk_accepted",
-            _decision_payload(item, cycle=cycle, market_data_source=market_data_source, final_action="SHADOW", execution_status="NOT_EXECUTED"),
+            accepted_payload,
         )
+
+    enriched_rejected: list[RejectedSetup | str] = []
     for rejected_item in result.rejected:
         payload = rejected_item.to_dict() if isinstance(rejected_item, RejectedSetup) else {"reason": str(rejected_item)}
+        rejected_payload = {
+            **payload,
+            "decision_id": f"DR-{uuid4().hex}",
+            "cycle": cycle if cycle is not None else 0,
+            "market_data_source": market_data_source,
+            "source": "strategy_pipeline",
+            "hard_rule_result": "FAIL",
+            "final_action": "REJECT",
+            "execution_status": "REJECTED",
+            "risk_reasons": [payload.get("reason", str(payload))],
+            "next_check_condition": payload.get("reason", "Rejected before candidate"),
+        }
+        quality_record = decision_quality_logger.log("REJECTED", rejected_payload)
+        rejected_payload.update(quality_record)
+
+        if isinstance(rejected_item, RejectedSetup):
+            metadata = dict(rejected_item.metadata)
+            metadata.update(quality_record)
+            rejected_item = replace(rejected_item, metadata=metadata)
+            rejected_payload["metadata"] = metadata
+
         decision_journal.log(
             "candidate_rejected",
-            {
-                **payload,
-                "decision_id": f"DR-{uuid4().hex}",
-                "cycle": cycle if cycle is not None else 0,
-                "market_data_source": market_data_source,
-                "source": "strategy_pipeline",
-                "hard_rule_result": "FAIL",
-                "final_action": "REJECT",
-                "execution_status": "REJECTED",
-                "risk_reasons": [payload.get("reason", str(payload))],
-                "next_check_condition": payload.get("reason", "Rejected before candidate"),
-            },
+            rejected_payload,
         )
+        enriched_rejected.append(rejected_item)
+
+    result.rejected = enriched_rejected
 
     per_strategy_stats = strategy_stats(result.accepted, result.rejected)
     strategy_proof = build_strategy_proof(manager, result, paper_placed=0, enablement=enablement)

@@ -7,6 +7,7 @@ import pandas as pd
 
 from indicators import add_indicators
 from candidate_ranker import rank_candidates
+from decision_quality import build_quality_metadata
 from market_regime_detector import detect_market_regime
 from models import RejectedSetup, RiskDecision, TradeSetup
 from risk_manager import RiskManager
@@ -109,23 +110,89 @@ class PortfolioManager:
                     for decision in last_decisions:
                         reject = getattr(decision, "rejected", None)
                         if isinstance(reject, RejectedSetup):
-                            no_candidate_rejects.append(reject)
+                            decision_metadata = getattr(decision, "metadata", None)
+                            quality_metadata = build_quality_metadata(
+                                symbol=symbol,
+                                market=market,
+                                strategy_name=strategy.name,
+                                strategy_version=getattr(strategy, "version", ""),
+                                side=reject.direction or "",
+                                market_regime=regime.regime,
+                                data=data,
+                                reject_reason=reject.reason,
+                                extra_metadata=decision_metadata if isinstance(decision_metadata, dict) else reject.metadata,
+                            )
+                            no_candidate_rejects.append(
+                                replace(
+                                    reject,
+                                    strategy=strategy.name,
+                                    metadata=quality_metadata,
+                                )
+                            )
                 else:
                     last_decision = getattr(strategy, "last_decision", None)
                     gate = getattr(last_decision, "gate", None)
                     if isinstance(gate, dict):
                         reason = str(gate.get("reject_reason") or "NO_CANDIDATE")
                         direction = gate.get("side")
+                        quality_metadata = build_quality_metadata(
+                            symbol=symbol,
+                            market=market,
+                            strategy_name=strategy.name,
+                            strategy_version=getattr(strategy, "version", ""),
+                            side=str(direction or ""),
+                            market_regime=regime.regime,
+                            data=data,
+                            reject_reason=reason,
+                            extra_metadata=gate,
+                        )
                         no_candidate_rejects.append(
-                            RejectedSetup(symbol, market, reason, direction=direction, strategy=strategy.name)
+                            RejectedSetup(
+                                symbol,
+                                market,
+                                reason,
+                                direction=direction,
+                                strategy=strategy.name,
+                                metadata=quality_metadata,
+                            )
                         )
                     else:
                         reject = getattr(last_decision, "rejected", None)
                         if isinstance(reject, RejectedSetup):
-                            no_candidate_rejects.append(reject)
+                            quality_metadata = build_quality_metadata(
+                                symbol=symbol,
+                                market=market,
+                                strategy_name=strategy.name,
+                                strategy_version=getattr(strategy, "version", ""),
+                                side=reject.direction or "",
+                                market_regime=regime.regime,
+                                data=data,
+                                reject_reason=reject.reason,
+                                extra_metadata=reject.metadata,
+                            )
+                            no_candidate_rejects.append(
+                                replace(
+                                    reject,
+                                    strategy=strategy.name,
+                                    metadata=quality_metadata,
+                                )
+                            )
             for candidate in scanned_candidates:
                 enabled_at_creation = self.enabled_strategy_names is None or candidate.strategy_name in self.enabled_strategy_names
                 metadata = dict(candidate.metadata)
+                metadata.update(
+                    build_quality_metadata(
+                        symbol=symbol,
+                        market=market,
+                        strategy_name=candidate.strategy_name,
+                        strategy_version=candidate.strategy_version,
+                        side=candidate.side,
+                        market_regime=regime.regime,
+                        data=data,
+                        candidate=candidate,
+                        extra_metadata=metadata,
+                    )
+                )
                 metadata["enablement_snapshot_id"] = self.enablement_snapshot_id
                 metadata["strategy_enabled_at_creation"] = bool(enabled_at_creation)
                 if not enabled_at_creation:
@@ -159,6 +226,7 @@ class PortfolioManager:
                     f"RISK_REJECT: {decision.reason}",
                     direction=setup.direction,
                     strategy=setup.strategy,
+                    metadata=dict(candidate.metadata),
                 )
                 rejected.append(reject)
                 if self.logger:
