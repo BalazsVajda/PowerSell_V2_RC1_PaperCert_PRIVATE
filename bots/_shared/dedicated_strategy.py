@@ -4,8 +4,19 @@ from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
-from market_regime_detector import BREAKOUT_READY, CHOPPY, FAST_PULLBACK, RANGE, RANGE_LOW_VOLATILITY, STRONG_TREND, TREND_DOWN, TREND_UP, VOLATILITY_EXPANSION
-from models import RejectedSetup
+from fee_slippage import estimate_rr_after_fee_slippage
+from market_regime_detector import (
+    BREAKOUT_READY,
+    CHOPPY,
+    FAST_PULLBACK,
+    RANGE,
+    RANGE_LOW_VOLATILITY,
+    STRONG_TREND,
+    TREND_DOWN,
+    TREND_UP,
+    VOLATILITY_EXPANSION,
+)
+from models import RejectedSetup, TradeSetup
 from strategy_protocol import StrategyCandidate, StrategyScanContext
 from time_utils import ts_budapest
 
@@ -60,6 +71,7 @@ class DedicatedBotStrategy:
 
     def _scan_pullback(self, context: StrategyScanContext) -> list[StrategyCandidate]:
         from strategy_pullback import _to_candidate, long_pullback_setup, short_pullback_setup
+
         df5 = context.data.get("5m")
         df15 = context.data.get("15m")
         if df5 is None or df15 is None:
@@ -68,6 +80,7 @@ class DedicatedBotStrategy:
             outcome = long_pullback_setup(context.symbol, context.market, df5, df15)
         else:
             outcome = short_pullback_setup(context.symbol, context.market, df5, df15)
+
         if isinstance(outcome, RejectedSetup):
             self.last_decisions = [SimpleNamespace(rejected=outcome, metadata=self._metadata(outcome.metadata))]
             return []
@@ -76,12 +89,17 @@ class DedicatedBotStrategy:
 
     def _scan_quick_scalp(self, context: StrategyScanContext) -> list[StrategyCandidate]:
         from quick_scalp_strategy import quick_scalp_position_size
+
         decision = self._forced_quick_decision(context)
         self.last_decision = decision
         if decision.setup is None:
             return []
-        size = quick_scalp_position_size(decision.setup, equity_usdc=context.equity_usdc, max_risk_pct=1.4)
-        return [StrategyCandidate(
+        size = quick_scalp_position_size(
+            decision.setup,
+            equity_usdc=context.equity_usdc,
+            max_risk_pct=1.4,
+        )
+        candidate = StrategyCandidate(
             strategy_name="quick_scalp_pullback",
             strategy_version="dedicated-paper-v1",
             symbol=decision.setup.symbol,
@@ -102,10 +120,21 @@ class DedicatedBotStrategy:
             market_regime=context.market_regime,
             setup=decision.setup,
             metadata=self._metadata(decision.gate),
-        )]
+        )
+        return [candidate]
 
     def _forced_quick_decision(self, context: StrategyScanContext):
-        from quick_scalp_strategy import _active_regimes, _long_candidate, _quick_indicators, _reject, _retest_confirmed, _short_candidate, _trend_direction
+        from quick_scalp_strategy import (
+            QuickScalpDecision,
+            _active_regimes,
+            _long_candidate,
+            _quick_indicators,
+            _reject,
+            _retest_confirmed,
+            _short_candidate,
+            _trend_direction,
+        )
+
         warnings: list[str] = []
         df5 = context.data.get("5m")
         df1 = context.data.get("1m")
@@ -124,6 +153,7 @@ class DedicatedBotStrategy:
             return _reject(context.symbol, context.market, self.spec.side, "QUICK_SCALP_DATA_ERROR: insufficient_indicator_history")
         if df3i is None:
             warnings.append("QUICK_SCALP_3M_DATA_MISSING")
+
         row15 = df15i.iloc[-1]
         row5 = df5i.iloc[-1]
         row1 = df1i.iloc[-1]
@@ -138,19 +168,22 @@ class DedicatedBotStrategy:
         close_1m = float(row1["close"])
         distance = abs(close_1m - ema21_1m) / atr_1m if atr_1m > 0 else 999.0
         retest_confirmed = _retest_confirmed(df1i, expected_trend)
-        gate = self._metadata({
-            "market_regime": context.market_regime,
-            "active_market_regimes": sorted(regimes),
-            "trend_15m": trend_15m,
-            "trend_5m": trend_5m,
-            "required_trend": expected_trend,
-            "distance_from_ema21_atr": round(distance, 8),
-            "retest_confirmed": bool(retest_confirmed),
-            "gate_result": "FAIL",
-            "reject_reason": "",
-            "final_action": "REJECT",
-            "side": self.spec.side,
-        })
+        gate = self._metadata(
+            {
+                "market_regime": context.market_regime,
+                "active_market_regimes": sorted(regimes),
+                "trend_15m": trend_15m,
+                "trend_5m": trend_5m,
+                "required_trend": expected_trend,
+                "distance_from_ema21_atr": round(distance, 8),
+                "retest_confirmed": bool(retest_confirmed),
+                "gate_result": "FAIL",
+                "reject_reason": "",
+                "final_action": "REJECT",
+                "side": self.spec.side,
+            }
+        )
+
         reason = ""
         if regimes.intersection(blocked) and regimes.intersection(allowed):
             reason = "QUICK_SCALP_REGIME_CONFLICT"
@@ -164,9 +197,11 @@ class DedicatedBotStrategy:
             reason = "QUICK_SCALP_TOO_EXTENDED"
         elif not retest_confirmed:
             reason = "QUICK_SCALP_NO_CONFIRMED_RETEST"
+
         if reason:
             gate["reject_reason"] = reason
             return _reject(context.symbol, context.market, self.spec.side, reason, warnings=warnings, gate=gate)
+
         gate["gate_result"] = "PASS"
         gate["final_action"] = "CANDIDATE"
         if self.spec.side == "LONG":
@@ -175,6 +210,7 @@ class DedicatedBotStrategy:
 
     def _scan_breakout(self, context: StrategyScanContext) -> list[StrategyCandidate]:
         from breakout_momentum_strategy import BreakoutDecision, evaluate_breakout_momentum
+
         df15 = context.data.get("15m")
         df5 = context.data.get("5m")
         trigger = context.data.get("1m")
@@ -182,6 +218,7 @@ class DedicatedBotStrategy:
             trigger = context.data.get("3m")
         if df15 is None or df5 is None:
             return []
+
         evaluation_market = "FUTURES" if self.spec.allow_paper_spot_short else context.market
         decision = evaluate_breakout_momentum(
             context.symbol,
@@ -197,11 +234,27 @@ class DedicatedBotStrategy:
             setup = decision.candidate.setup
             if setup is not None:
                 setup = replace(setup, market="SPOT")
-            candidate = replace(decision.candidate, market="SPOT", setup=setup, metadata=self._metadata(decision.candidate.metadata))
+            candidate = replace(
+                decision.candidate,
+                market="SPOT",
+                setup=setup,
+                metadata=self._metadata(decision.candidate.metadata),
+            )
             decision = BreakoutDecision(candidate, decision.reject, decision.reason, decision.metadata)
         elif decision.candidate is not None:
-            decision = BreakoutDecision(replace(decision.candidate, metadata=self._metadata(decision.candidate.metadata)), decision.reject, decision.reason, decision.metadata)
-        self.last_decisions = [SimpleNamespace(rejected=decision.reject, metadata=self._metadata(decision.metadata or {}))]
+            decision = BreakoutDecision(
+                replace(decision.candidate, metadata=self._metadata(decision.candidate.metadata)),
+                decision.reject,
+                decision.reason,
+                decision.metadata,
+            )
+
+        self.last_decisions = [
+            SimpleNamespace(
+                rejected=decision.reject,
+                metadata=self._metadata(decision.metadata or {}),
+            )
+        ]
         if decision.candidate is None:
             return []
         return [decision.candidate]

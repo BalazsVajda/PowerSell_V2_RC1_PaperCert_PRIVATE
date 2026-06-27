@@ -26,11 +26,13 @@ class PaperShortEnabledBroker(pb.PaperBroker):
             return False, "STRATEGY_DISABLED_ORDER_BLOCKED", None
         if not (setup.market == "SPOT" and setup.direction == "SHORT"):
             return super().place_order_from_setup(setup, size)
+
         ok, reason = self.can_open_new()
         if not ok:
             return False, reason, None
         if self._has_duplicate(setup):
             return False, "DUPLICATE: same symbol/market/direction already pending/open", None
+
         quick_scalp_meta = self._quick_scalp_governor_meta(setup, size)
         breakout_meta = self._breakout_governor_meta(setup, size)
         if quick_scalp_meta["is_quick_scalp"]:
@@ -41,8 +43,10 @@ class PaperShortEnabledBroker(pb.PaperBroker):
                 return False, "BREAKOUT_MAX_OPEN_REACHED", None
             if breakout_meta["notional_cap_applied"]:
                 size = self._apply_notional_cap(size, breakout_meta["max_notional_usdc"])
+
         if quick_scalp_meta["is_quick_scalp"]:
             size, quick_scalp_meta = self._enforce_quick_scalp_commit_cap(setup, size, quick_scalp_meta)
+
         rr_estimate = estimate_rr_after_fee_slippage(
             setup,
             fee_rate=self.fee_rate,
@@ -51,17 +55,24 @@ class PaperShortEnabledBroker(pb.PaperBroker):
             quantity=size.qty,
         )
         if quick_scalp_meta["is_quick_scalp"]:
-            quick_scalp_meta["max_loss_after_fee_slippage"] = round(size.risk_usdc + rr_estimate.estimated_fee_usdc + rr_estimate.estimated_slippage_usdc, 6)
+            quick_scalp_meta["max_loss_after_fee_slippage"] = round(
+                size.risk_usdc + rr_estimate.estimated_fee_usdc + rr_estimate.estimated_slippage_usdc,
+                6,
+            )
             if quick_scalp_meta["max_loss_after_fee_slippage"] > self.total_equity_usdc * pb.QUICK_SCALP_MAX_RISK_PCT / 100.0:
                 return False, "QUICK_SCALP_RISK_AFTER_COST_TOO_HIGH", None
             if rr_estimate.rr_after_fee_slippage < 2.0:
                 return False, "QUICK_SCALP_RR_AFTER_FEE_TOO_LOW", None
         if breakout_meta["is_breakout"]:
-            breakout_meta["max_loss_after_fee_slippage"] = round(size.risk_usdc + rr_estimate.estimated_fee_usdc + rr_estimate.estimated_slippage_usdc, 6)
+            breakout_meta["max_loss_after_fee_slippage"] = round(
+                size.risk_usdc + rr_estimate.estimated_fee_usdc + rr_estimate.estimated_slippage_usdc,
+                6,
+            )
             if breakout_meta["max_loss_after_fee_slippage"] > self.total_equity_usdc * pb.BREAKOUT_MAX_RISK_PCT / 100.0:
                 return False, "BREAKOUT_RISK_TOO_HIGH", None
         if rr_estimate.rr_after_fee_slippage < 2.0:
             return False, "RR_AFTER_FEE_SLIPPAGE_TOO_LOW", None
+
         now = iso_utc()
         order = PaperOrder(
             order_id=f"PO-{uuid4().hex[:10]}",
@@ -108,6 +119,7 @@ class PaperShortEnabledBroker(pb.PaperBroker):
             order.max_loss_after_fee_slippage = breakout_meta["max_loss_after_fee_slippage"]
             order.equity_at_entry = breakout_meta["equity_at_entry"]
             order.max_quick_scalp_positions = breakout_meta["max_breakout_positions"]
+
         previous_state = self.state
         next_state = deepcopy(previous_state)
         payload = order.to_dict()

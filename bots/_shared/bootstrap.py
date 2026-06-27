@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import os
+from pathlib import Path
 import sys
 from typing import Sequence
 
@@ -64,7 +65,8 @@ def _set_environment(spec: BotSpec) -> None:
     daily_pct = spec.daily_stop_usdc / spec.paper_equity_usdc * 100.0
     is_quick = spec.strategy == "quick_scalp_pullback"
     is_breakout = spec.strategy == "breakout_momentum"
-    os.environ.update({
+
+    values = {
         "POWERSELL_BOT_ID": spec.bot_id,
         "POWERSELL_BOT_STRATEGY": spec.strategy,
         "POWERSELL_BOT_MARKET": spec.market,
@@ -92,7 +94,8 @@ def _set_environment(spec: BotSpec) -> None:
         "ENABLE_EXECUTION": "false",
         "LIVE_BLOCKED": "true",
         "OFFLINE_MODE": "false",
-    })
+    }
+    os.environ.update(values)
 
 
 def _validate_arguments(argv: Sequence[str]) -> None:
@@ -110,13 +113,15 @@ def _patch_risk_for_paper_spot_short(spec: BotSpec) -> None:
     if not spec.allow_paper_spot_short:
         return
     import risk_manager
+
     original = risk_manager.RiskManager._validate_structure
     if getattr(original, "_powersell_paper_spot_short_patch", False):
         return
 
     def patched(self, setup):
         if setup.market == "SPOT" and setup.direction == "SHORT":
-            return original(self, replace(setup, market="FUTURES"))
+            synthetic = replace(setup, market="FUTURES")
+            return original(self, synthetic)
         return original(self, setup)
 
     patched._powersell_paper_spot_short_patch = True
@@ -125,6 +130,7 @@ def _patch_risk_for_paper_spot_short(spec: BotSpec) -> None:
 
 def _patch_futures_intraday_data() -> None:
     import portfolio_manager
+
     original = portfolio_manager.PortfolioManager._optional_data
     if getattr(original, "_powersell_futures_intraday_patch", False):
         return
@@ -154,18 +160,48 @@ def _patch_strategy_registry(spec: BotSpec) -> None:
 
 def _patch_paper_broker(spec: BotSpec) -> None:
     import paper_broker
+
+    # Dedicated bots retain the established 7 USDC/trade ceiling on 500 USDC.
     paper_broker.QUICK_SCALP_MAX_RISK_PCT = 1.4
     paper_broker.BREAKOUT_MAX_RISK_PCT = 1.4
+
     if spec.allow_paper_spot_short:
         from bots._shared.paper_short import PaperShortEnabledBroker
+
         paper_broker.PaperBroker = PaperShortEnabledBroker
 
+
+
+def _patch_runtime_market(spec: BotSpec) -> None:
+    import runtime_app
+
+    original_health = runtime_app.evaluate_market_data_health
+    if not getattr(original_health, "_powersell_dedicated_market_patch", False):
+        def dedicated_health(client, symbol: str, market: str, *args, **kwargs):
+            return original_health(client, symbol, spec.market.lower(), *args, **kwargs)
+
+        dedicated_health._powersell_dedicated_market_patch = True
+        runtime_app.evaluate_market_data_health = dedicated_health
+
+    original_universe = runtime_app.build_symbol_universe
+    if not getattr(original_universe, "_powersell_dedicated_market_patch", False):
+        def dedicated_universe(client, *, config_symbols, max_symbols, market="spot"):
+            return original_universe(
+                client,
+                config_symbols=config_symbols,
+                max_symbols=max_symbols,
+                market=spec.market.lower(),
+            )
+
+        dedicated_universe._powersell_dedicated_market_patch = True
+        runtime_app.build_symbol_universe = dedicated_universe
 
 def _apply_runtime_patches(spec: BotSpec) -> None:
     _patch_risk_for_paper_spot_short(spec)
     _patch_futures_intraday_data()
     _patch_strategy_registry(spec)
     _patch_paper_broker(spec)
+    _patch_runtime_market(spec)
 
 
 def run_bot(spec: BotSpec, argv: Sequence[str] | None = None) -> int:
@@ -174,6 +210,7 @@ def run_bot(spec: BotSpec, argv: Sequence[str] | None = None) -> int:
     _validate_arguments(effective_argv)
     _set_environment(spec)
     _apply_runtime_patches(spec)
+
     print("=" * 78)
     print(f"PowerSell DEDICATED PAPER BOT | {spec.bot_id}")
     print(f"STRATEGY={spec.strategy} | MARKET={spec.market} | SIDE={spec.side}")
@@ -184,5 +221,7 @@ def run_bot(spec: BotSpec, argv: Sequence[str] | None = None) -> int:
     if spec.allow_paper_spot_short:
         print("PAPER_SPOT_SHORT=SIMULATED | REAL_BORROW=false | REAL_ORDER=false")
     print("=" * 78)
+
     from main import main as powersell_main
+
     return int(powersell_main(effective_argv))
