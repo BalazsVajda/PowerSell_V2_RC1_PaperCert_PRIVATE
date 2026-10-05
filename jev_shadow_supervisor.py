@@ -42,6 +42,13 @@ _ALLOWED_CHOICES = {
     "signal_conflict": {"LOW", "MEDIUM", "HIGH"},
 }
 
+_FALLBACK_CHOICES = {
+    "action": "UNCERTAIN",
+    "setup_quality": "UNCERTAIN",
+    "regime_fit": "UNCLEAR",
+    "signal_conflict": "HIGH",
+}
+
 QUESTIONS = {
     "action": {
         "type": "choice",
@@ -115,14 +122,11 @@ def sanitize_state(payload: Mapping[str, Any]) -> dict[str, Any]:
         value = payload.get(key)
         if isinstance(value, (str, int, float, bool)) or value is None:
             state[key] = value
-        else:
-            state[key] = str(value)
     return state
 
 
 def _empty_choice(name: str) -> dict[str, Any]:
-    fallback = "UNCERTAIN" if "UNCERTAIN" in _ALLOWED_CHOICES[name] else next(iter(_ALLOWED_CHOICES[name]))
-    return {"choice": fallback, "confidence": 0.0, "probabilities": {}}
+    return {"choice": _FALLBACK_CHOICES[name], "confidence": 0.0, "probabilities": {}}
 
 
 def _parse_choice(answers: Mapping[str, Any], name: str) -> dict[str, Any]:
