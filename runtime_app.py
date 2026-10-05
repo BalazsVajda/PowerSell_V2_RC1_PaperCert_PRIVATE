@@ -14,6 +14,7 @@ from binance_public import BinancePublicClient
 from config import SETTINGS
 from decision_journal import DecisionJournal
 from llm_advisor import LLMAdvisor
+from jev_shadow_supervisor import JevShadowSupervisor, print_jev_shadow_console
 from live_readiness_gate import check_live_readiness, log_live_readiness_report
 from market_data_health import (
     LIVE_SOURCE,
@@ -671,6 +672,50 @@ def build_llm_advisor_payload_from_candidate(item: ScanItem, broker_summary: dic
     }
 
 
+def run_jev_shadow_supervisor(
+    *,
+    shadow_rows: list[dict],
+    accepted: list[ScanItem],
+    rule_based_decisions: list[dict],
+    broker_summary: dict | None,
+    cycle: int | None,
+) -> list[dict]:
+    """Run at most one Jev review per cycle. The result is observation-only."""
+    supervisor = JevShadowSupervisor(log_dir=Path(SETTINGS.log_dir) / "jev_shadow")
+
+    payload: dict | None = None
+    baseline_decision = ""
+    source_kind = ""
+
+    if shadow_rows:
+        payload = build_ai_supervisor_input(shadow_rows[0], broker_summary)
+        baseline_decision = (
+            str(rule_based_decisions[0].get("decision", "NO_TRADE"))
+            if rule_based_decisions
+            else "NO_TRADE"
+        )
+        source_kind = "SHADOW_REJECT"
+    elif accepted:
+        payload = build_llm_advisor_payload_from_candidate(accepted[0], broker_summary, cycle=cycle)
+        baseline_decision = "TRADE_CANDIDATE"
+        source_kind = "ACCEPTED_CANDIDATE"
+
+    if payload is None:
+        return []
+
+    result = supervisor.evaluate_if_enabled(
+        payload,
+        baseline_decision=baseline_decision,
+        source_kind=source_kind,
+    )
+    if result is None:
+        return []
+
+    print()
+    print_jev_shadow_console(result)
+    return [result]
+
+
 def run_llm_advisor(
     *,
     shadow_rows: list[dict],
@@ -1198,6 +1243,13 @@ def run_once(
     print_quick_scalp_summary(quick_scalp_stats)
     print_breakout_summary(args, strategy_proof, broker_summary, placed=paper_placed)
     ai_supervisor_decisions = run_ai_supervisor_for_shadow_rows(shadow_rows, broker_summary)
+    jev_shadow_results = run_jev_shadow_supervisor(
+        shadow_rows=shadow_rows,
+        accepted=result.accepted,
+        rule_based_decisions=ai_supervisor_decisions,
+        broker_summary=broker_summary,
+        cycle=cycle,
+    )
     llm_advisor_results = run_llm_advisor(
         shadow_rows=shadow_rows,
         accepted=result.accepted,
@@ -1297,6 +1349,7 @@ def run_once(
         "paper_summary": broker_summary,
         "shadow_trades": len(shadow_rows),
         "ai_supervisor_decisions": len(ai_supervisor_decisions),
+        "jev_shadow_results": len(jev_shadow_results),
         "llm_advisor_results": len(llm_advisor_results),
         "loop": loop_interval is not None,
         "cycle": cycle,
