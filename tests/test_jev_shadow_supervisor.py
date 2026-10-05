@@ -224,7 +224,35 @@ def test_shadow_supervisor_does_not_touch_order_or_paper_state(tmp_path):
     binance_order.assert_not_called()
 
 
-def test_sanitize_state_is_allowlist_based():
-    state = sanitize_state(payload(secret="never-send-this"))
+def test_sanitize_state_is_allowlist_based_and_drops_non_primitives():
+    state = sanitize_state(
+        payload(
+            secret="never-send-this",
+            candidate_reason=Mock(),
+        )
+    )
     assert "secret" not in state
+    assert "candidate_reason" not in state
     assert state["symbol"] == "BTCUSDC"
+
+
+def test_malformed_non_uncertain_choices_use_deterministic_safe_fallbacks(tmp_path):
+    response = fake_response()
+    response.json.return_value["answers"]["regime_fit"]["choice"] = "INVALID"
+    response.json.return_value["answers"]["signal_conflict"]["choice"] = "INVALID"
+    supervisor = JevShadowSupervisor(
+        enabled=True,
+        api_key="typesafe-test-key",
+        log_dir=tmp_path / "jev",
+        http_post=Mock(return_value=response),
+    )
+
+    result = supervisor.evaluate_if_enabled(
+        payload(),
+        baseline_decision="TRADE_CANDIDATE",
+        source_kind="ACCEPTED_CANDIDATE",
+    )
+
+    assert result["regime_fit"]["choice"] == "UNCLEAR"
+    assert result["signal_conflict"]["choice"] == "HIGH"
+    assert result["status"] == "DEGRADED"
