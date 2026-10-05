@@ -63,6 +63,32 @@ A `run_v2.ps1` kizárólag a projekt saját `.\.venv\Scripts\python.exe` runtime
 
 A `requirements-lock-py313.txt` a Python 3.13 baselinehoz rögzített dependency snapshot. Új lockot csak Python 3.13 virtualenvből szabad készíteni.
 
+
+## Jev Shadow Supervisor V0.1
+
+A TypeSafe/Jev integráció opcionális és alapból kikapcsolt, kizárólag shadow megfigyelő.
+
+```text
+JEV_SHADOW_ENABLED=false
+TYPESAFE_API_KEY=<local secret>
+JEV_SHADOW_MODEL=jev-latest
+JEV_SHADOW_TIMEOUT_SEC=2.5
+```
+
+Bekapcsolva ciklusonként legfeljebb egy jelöltet értékel. A Jev eredménye nem módosítja a scanner, Risk Manager, RuleBasedSupervisor vagy paper broker döntését.
+
+Kötelező invariantok:
+
+```text
+can_influence_trading=false
+can_place_paper_order=false
+can_live_execute=false
+```
+
+Log: `logs/jev_shadow/YYYY-MM-DD_jev_shadow.jsonl`
+
+Részletes szabályok: `docs/JEV_SHADOW_V0_1.md`
+
 ## Windows indítás
 
 PowerShellben a projekt mappájában:
